@@ -1,0 +1,115 @@
+package client
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+	"time"
+)
+
+// Deployment identifies the build reserved for a single upload.
+type Deployment struct {
+	ID      string `json:"id"`
+	BuildID int64  `json:"buildId"`
+}
+
+type uploadGrant struct {
+	UploadID  string `json:"uploadId"`
+	UploadURL string `json:"uploadUrl"`
+}
+
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+func safeEndpoint(u *url.URL, local bool) bool {
+	if u.Hostname() == "" || u.User != nil || u.Fragment != "" {
+		return false
+	}
+
+	return u.Scheme == "https" || (local && u.Scheme == "http" && net.ParseIP(u.Hostname()).IsLoopback())
+}
+
+func (c *httpClient) Deploy(ctx context.Context, id string, zip []byte) (*Deployment, error) {
+	app, err := url.Parse(c.url(appsPath, url.PathEscape(id)))
+	if err != nil || !safeEndpoint(app, true) {
+		return nil, errors.New("deployment requires HTTPS or a loopback address")
+	}
+
+	// Keep retries and credentials on the existing API transport, never on S3.
+	api := *c.http
+	api.CheckRedirect = noRedirect
+	control := &httpClient{baseURL: c.baseURL, http: &api}
+	sum := sha256.Sum256(zip)
+	body := map[string]any{"size": len(zip), "sha256": hex.EncodeToString(sum[:])}
+
+	var grant uploadGrant
+	if err := control.do(ctx, http.MethodPost, app.String()+"/uploads", body, &grant); err != nil {
+		return nil, err
+	}
+
+	endpoint, err := url.Parse(grant.UploadURL)
+	if err != nil || grant.UploadID == "" || !safeEndpoint(endpoint, net.ParseIP(app.Hostname()).IsLoopback()) ||
+		endpoint.Query().Get("X-Amz-Signature") == "" {
+		return nil, errors.New("invalid source upload authorization")
+	}
+
+	version, err := uploadArchive(ctx, grant.UploadURL, zip, base64.StdEncoding.EncodeToString(sum[:]))
+	if err != nil {
+		return nil, err
+	}
+
+	confirm := map[string]string{"uploadId": grant.UploadID, "versionId": version}
+
+	var ref Deployment
+	if err := control.do(ctx, http.MethodPost, app.String()+"/deploy", confirm, &ref); err != nil {
+		return nil, err
+	}
+
+	if ref.ID != id || ref.BuildID <= 0 {
+		return nil, errors.New("missing or mismatched deployment reference")
+	}
+
+	return &ref, nil
+}
+
+func uploadArchive(ctx context.Context, target string, zip []byte, checksum string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, target, bytes.NewReader(zip))
+	if err != nil {
+		return "", errors.New("invalid source upload URL")
+	}
+
+	req.Header.Set("Content-Type", "application/zip")
+	req.Header.Set("If-None-Match", "*")
+	req.Header.Set("X-Amz-Checksum-Sha256", checksum)
+
+	// No API headers, cookie jar, debug traces or redirects. Storage errors can contain the signed URL.
+	storage := &http.Client{Timeout: 3 * time.Minute, CheckRedirect: noRedirect}
+
+	resp, err := storage.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+
+		return "", errors.New("source upload failed")
+	}
+
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("source upload failed (HTTP %d)", resp.StatusCode)
+	}
+
+	version := resp.Header.Get("X-Amz-Version-Id")
+	if version == "" || version == "null" {
+		return "", errors.New("storage did not return a source version")
+	}
+
+	return version, nil
+}

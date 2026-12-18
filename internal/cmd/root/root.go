@@ -8,6 +8,7 @@ import (
 
 	"github.com/nccloud/hyperlift-cli/internal/cmd/apps"
 	"github.com/nccloud/hyperlift-cli/internal/cmd/auth"
+	"github.com/nccloud/hyperlift-cli/internal/cmd/deploy"
 	"github.com/nccloud/hyperlift-cli/internal/cmd/env"
 	"github.com/nccloud/hyperlift-cli/internal/cmd/logs"
 	"github.com/nccloud/hyperlift-cli/internal/cmd/metrics"
@@ -101,6 +102,7 @@ func NewCmdRoot(f *cmdutil.Factory) *cobra.Command {
 	// Core commands.
 	addInGroup(cmd, groupCore,
 		apps.NewCmdApps(f),
+		deploy.NewCmdDeploy(f),
 		env.NewCmdEnv(f),
 		metrics.NewCmdMetrics(f),
 		logs.NewCmdLogs(f),
