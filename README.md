@@ -208,6 +208,20 @@ lists what each command emits under them.
 Every command has `--help` with its full flag list. This section covers the
 behavior you would not guess from a flag name.
 
+### `deploy` (preview)
+
+Upload a local folder and queue one build for an existing app. This requires an API endpoint with direct deployment enabled. The first command works offline.
+
+```sh
+hyperlift deploy . --dry-run
+hyperlift deploy . --app <app-id>
+hyperlift apps get <app-id>
+```
+
+The folder defaults to the current directory. Set `HYPERLIFT_APP_ID` to omit `--app`. In an interactive terminal the CLI can prompt for a missing ID. The command returns once the build is queued. Use `--json` for the application ID and build ID, or `--quiet` for the application ID.
+
+Review the dry run for sensitive files before uploading. The CLI skips symbolic links, common credentials, environment files, dependency directories and paths excluded by `.gitignore` or `.hyperliftignore`. An exclusion in either file wins. Add project-specific secrets to `.hyperliftignore`. The limits are 10,000 files, 128 MiB of source and 32 MiB compressed. The build service can detect supported stacks when there is no Dockerfile.
+
 ### `apps`: application lifecycle
 
 ```sh
