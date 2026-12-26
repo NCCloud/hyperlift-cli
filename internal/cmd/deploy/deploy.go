@@ -26,7 +26,7 @@ func upload(ctx context.Context, api deployAPI, streams *iostreams.IOStreams, id
 	streams.StartSpinner("Preparing deployment")
 	defer streams.StopSpinner()
 
-	var plan *client.Snapshot
+	var missing []string
 
 	snapshotID := ""
 	count := len(src.files)
@@ -41,12 +41,12 @@ func upload(ctx context.Context, api deployAPI, streams *iostreams.IOStreams, id
 			return result.Deployment, 0, nil
 		}
 
-		plan = result.Snapshot
-		snapshotID = plan.ID
-		count = len(plan.Missing)
+		missing = result.Missing
+		snapshotID = result.Snapshot.ID
+		count = len(missing)
 	}
 
-	data, err := src.archive(plan)
+	data, err := src.archive(missing)
 	if err != nil {
 		return nil, 0, err
 	}

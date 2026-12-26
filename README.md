@@ -224,7 +224,7 @@ The CLI sends the file list and SHA-256 hashes to `POST /deploy`. If Hyperlift c
 
 Deploying a local folder keeps the GitHub connection and automatic build settings. A push to the linked branch can deploy its contents, and the next CLI deployment uses the local folder again. If builds overlap, the last successful rollout sets the live version.
 
-Use `--full` for the original complete ZIP flow, including on endpoints without snapshot support or when the manifest is too large. A cold or expired cache requires a fresh upload.
+Use `--full` to send a complete ZIP if the file list is too large or to bypass reuse.
 
 Review the dry run for sensitive files before uploading. The CLI skips symbolic links, common credentials, environment files, dependency directories and paths excluded by `.gitignore` or `.hyperliftignore`. An exclusion in either file wins. Add project-specific secrets to `.hyperliftignore`. The limits are 10,000 files, 128 MiB of source and 32 MiB compressed. Staging requires a Dockerfile at the project root.
 

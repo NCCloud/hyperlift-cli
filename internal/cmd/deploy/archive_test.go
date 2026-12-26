@@ -8,8 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
-
-	"github.com/nccloud/hyperlift-cli/internal/client"
 )
 
 func TestArchiveExcludesPrivateAndIgnoredFiles(t *testing.T) {
@@ -105,7 +103,7 @@ func TestSnapshotUploadsOnlyRequestedContent(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	raw, err := src.archive(&client.Snapshot{Missing: []string{digest}})
+	raw, err := src.archive([]string{digest})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,12 +125,8 @@ func TestSnapshotUploadsOnlyRequestedContent(t *testing.T) {
 		t.Fatal("uploaded data changed after scan")
 	}
 
-	if data, err := src.archive(&client.Snapshot{}); err != nil || len(data) != 0 {
-		t.Fatal("unchanged folder produced a ZIP")
-	}
-
 	for _, invalid := range [][]string{{"unlisted"}, {digest, digest}} {
-		if _, err := src.archive(&client.Snapshot{Missing: invalid}); err == nil {
+		if _, err := src.archive(invalid); err == nil {
 			t.Error("accepted invalid digest request")
 		}
 	}

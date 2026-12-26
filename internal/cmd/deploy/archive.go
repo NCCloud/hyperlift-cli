@@ -193,18 +193,15 @@ func (src *project) paths() []string {
 	return names
 }
 
-func (src *project) archive(plan *client.Snapshot) ([]byte, error) {
+// A full upload uses project paths. Incremental uploads use one entry per requested digest.
+func (src *project) archive(missing []string) ([]byte, error) {
 	entries := src.files
 
-	if plan != nil {
-		if len(plan.Missing) == 0 {
-			return nil, nil
-		}
-
-		entries = make([]client.SourceFile, 0, len(plan.Missing))
+	if missing != nil {
+		entries = make([]client.SourceFile, 0, len(missing))
 
 		seen := make(map[string]bool)
-		for _, digest := range plan.Missing {
+		for _, digest := range missing {
 			if _, exists := src.content[digest]; !exists || seen[digest] {
 				return nil, errors.New("invalid file request in snapshot")
 			}
