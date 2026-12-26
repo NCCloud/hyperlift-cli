@@ -18,7 +18,7 @@ import (
 )
 
 type deployAPI interface {
-	PlanSnapshot(context.Context, string, []client.SourceFile) (*client.Snapshot, error)
+	StartDeploy(context.Context, string, []client.SourceFile) (*client.DeployResult, error)
 	Deploy(context.Context, string, []byte, string) (*client.Deployment, error)
 }
 
@@ -32,13 +32,16 @@ func upload(ctx context.Context, api deployAPI, streams *iostreams.IOStreams, id
 	count := len(src.files)
 
 	if !full {
-		var err error
-
-		plan, err = api.PlanSnapshot(ctx, id, src.files)
+		result, err := api.StartDeploy(ctx, id, src.files)
 		if err != nil {
 			return nil, 0, err
 		}
 
+		if result.Deployment != nil {
+			return result.Deployment, 0, nil
+		}
+
+		plan = result.Snapshot
 		snapshotID = plan.ID
 		count = len(plan.Missing)
 	}

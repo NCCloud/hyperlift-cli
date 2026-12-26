@@ -28,17 +28,22 @@ func TestDeployCommand(t *testing.T) {
 	}{
 		{"offline", []string{"--dry-run"}, "", "main.go\n"},
 		{"environment", nil, "default-app", "default-app\n"},
+		{"unchanged", nil, "default-app", "default-app\n"},
 		{"explicit", []string{"--full", "--app", "another-app"}, "another-app", "another-app\n"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			calls := 0
 			fake := &clienttest.Fake{
-				PlanSnapshotFunc: func(_ context.Context, id string, files []client.SourceFile) (*client.Snapshot, error) {
+				StartDeployFunc: func(_ context.Context, id string, files []client.SourceFile) (*client.DeployResult, error) {
+					if test.name == "unchanged" {
+						return &client.DeployResult{Deployment: &client.Deployment{ID: id, BuildID: 8}}, nil
+					}
+
 					if test.name != "environment" || files[0].Path != "main.go" || id != test.wantID {
 						t.Fatal("wrong manifest")
 					}
 
-					return &client.Snapshot{ID: "snapshot", Missing: []string{files[0].SHA256}}, nil
+					return &client.DeployResult{Snapshot: &client.Snapshot{ID: "snapshot", Missing: []string{files[0].SHA256}}}, nil
 				},
 				DeployFunc: func(_ context.Context, id string, data []byte, snapshotID string) (*client.Deployment, error) {
 					calls++
@@ -63,7 +68,12 @@ func TestDeployCommand(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			if out.String() != test.wantOut || calls > 1 {
+			wantCalls := 1
+			if test.name == "offline" || test.name == "unchanged" {
+				wantCalls = 0
+			}
+
+			if out.String() != test.wantOut || calls != wantCalls {
 				t.Fatalf("output %q after %d uploads", out.String(), calls)
 			}
 		})

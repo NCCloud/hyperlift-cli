@@ -132,50 +132,53 @@ func TestDeployStopsOnInvalidUpload(t *testing.T) {
 	}
 }
 
-func TestUnchangedSnapshotSkipsStorage(t *testing.T) {
+func TestStartDeploy(t *testing.T) {
 	digest := strings.Repeat("a", 64)
-	requests := make(chan string, 8)
+	for _, tt := range []struct {
+		name, reply string
+		invalid     bool
+	}{
+		{"unchanged", `{"id":"demo","buildId":8}`, false},
+		{"changed", `{"snapshotId":"plan","missing":["` + digest + `"]}`, false},
+		{"mismatched app", `{"id":"wrong","buildId":8}`, true},
+		{"missing build", `{"id":"demo"}`, true},
+		{"missing snapshot", `{"missing":["a"]}`, true},
+		{"empty plan", `{"snapshotId":"plan","missing":[]}`, true},
+		{"both results", `{"id":"demo","buildId":8,"snapshotId":"plan","missing":["a"]}`, true},
+		{"no result", `{}`, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/hyperlift/applications/demo/deploy" || r.Method != http.MethodPost || r.Header.Get(client.HeaderAPIKey) != "sample" {
+					t.Error("invalid control request")
+				}
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests <- r.URL.Path
+				var body struct {
+					Files []client.SourceFile `json:"files"`
+				}
 
-		if r.Method != http.MethodPost || r.Header.Get(client.HeaderAPIKey) != "sample" {
-			t.Error("invalid control request")
-		}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.Files) != 1 || body.Files[0].SHA256 != digest || body.Files[0].Path != "Dockerfile" {
+					t.Error("incorrect manifest")
+				}
 
-		switch r.URL.Path {
-		case "/hyperlift/applications/demo/snapshots":
-			var body struct {
-				Files []client.SourceFile `json:"files"`
+				_, _ = fmt.Fprint(w, tt.reply)
+			}))
+			defer server.Close()
+
+			c := client.New(client.Options{BaseURL: server.URL, APIKey: "sample", APISecret: "test-secret"})
+
+			result, err := c.StartDeploy(t.Context(), "demo", []client.SourceFile{{Path: "Dockerfile", Size: 2, SHA256: digest}})
+			if (err != nil) != tt.invalid {
+				t.Fatal("unexpected response", result, err)
 			}
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.Files) != 1 || body.Files[0].SHA256 != digest || body.Files[0].Path != "Dockerfile" {
-				t.Error("incorrect manifest")
+
+			if tt.name == "unchanged" && (result.Deployment == nil || result.BuildID != 8 || result.Snapshot != nil) {
+				t.Fatal("expected queued build")
 			}
 
-			_, _ = fmt.Fprint(w, `{"snapshotId":"plan","missing":[]}`)
-		case "/hyperlift/applications/demo/deploy":
-			var body map[string]string
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body) != 1 || body["snapshotId"] != "plan" {
-				t.Error("expected snapshot ID alone")
+			if tt.name == "changed" && (result.Snapshot == nil || result.Snapshot.ID != "plan" || len(result.Missing) != 1 || result.Missing[0] != digest || result.Deployment != nil) {
+				t.Fatal("expected missing files")
 			}
-
-			_, _ = fmt.Fprint(w, `{"id":"demo","buildId":8}`)
-		default:
-			t.Error("unexpected upload")
-			w.WriteHeader(http.StatusBadRequest)
-		}
-	}))
-	defer server.Close()
-
-	c := client.New(client.Options{BaseURL: server.URL, APIKey: "sample", APISecret: "test-secret"})
-
-	plan, err := c.PlanSnapshot(t.Context(), "demo", []client.SourceFile{{Path: "Dockerfile", Size: 2, SHA256: digest}})
-	if err != nil || len(plan.Missing) != 0 {
-		t.Fatal("unexpected snapshot result", err)
-	}
-
-	ref, err := c.Deploy(t.Context(), "demo", nil, plan.ID)
-	if err != nil || ref.BuildID != 8 || len(requests) != 2 {
-		t.Fatal("unexpected deployment", ref, err)
+		})
 	}
 }

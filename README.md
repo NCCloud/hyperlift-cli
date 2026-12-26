@@ -220,7 +220,9 @@ hyperlift apps get <app-id>
 
 The folder defaults to the current directory. Set `HYPERLIFT_APP_ID` to omit `--app`. In an interactive terminal the CLI can prompt for a missing ID. The command returns once the build is queued. Use `--json` for the application ID and build ID, or `--quiet` for the application ID.
 
-The CLI sends paths, sizes, executable flags and SHA-256 hashes to Hyperlift. It uploads only missing file contents in a single ZIP using a five-minute signed URL. Renames, deletions and unchanged deployments can skip the upload entirely. The CLI confirms the snapshot ID and any new storage version to queue one build. Only Hyperlift receives your API credentials.
+The CLI sends the file list and SHA-256 hashes to `POST /deploy`. If Hyperlift can reuse every file, that request queues a build immediately. Renames and deletions can skip the upload too. Otherwise the CLI sends only the missing content in one ZIP using a five-minute signed URL, then confirms the snapshot and storage version on the same endpoint. Only Hyperlift receives your API credentials.
+
+Deploying a local folder keeps the GitHub connection and automatic build settings. A push to the linked branch can deploy its contents, and the next CLI deployment uses the local folder again. If builds overlap, the last successful rollout sets the live version.
 
 Use `--full` for the original complete ZIP flow, including on endpoints without snapshot support or when the manifest is too large. A cold or expired cache requires a fresh upload.
 

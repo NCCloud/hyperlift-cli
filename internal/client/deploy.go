@@ -28,7 +28,13 @@ type Snapshot struct {
 	Missing []string `json:"missing"`
 }
 
-// Deployment identifies the build reserved for a single upload.
+// DeployResult contains either a request for missing files or an already queued build.
+type DeployResult struct {
+	*Snapshot
+	*Deployment
+}
+
+// Deployment identifies the build reserved for this invocation.
 type Deployment struct {
 	ID      string `json:"id"`
 	BuildID int64  `json:"buildId"`
@@ -63,22 +69,26 @@ func (c *httpClient) deployControl(id string) (*httpClient, *url.URL, error) {
 	return control, app, nil
 }
 
-func (c *httpClient) PlanSnapshot(ctx context.Context, id string, files []SourceFile) (*Snapshot, error) {
+func (c *httpClient) StartDeploy(ctx context.Context, id string, files []SourceFile) (*DeployResult, error) {
 	control, app, err := c.deployControl(id)
 	if err != nil {
 		return nil, err
 	}
 
-	var plan Snapshot
-	if err := control.do(ctx, http.MethodPost, app.String()+"/snapshots", map[string]any{"files": files}, &plan); err != nil {
+	var result DeployResult
+	if err := control.do(ctx, http.MethodPost, app.String()+"/deploy", map[string]any{"files": files}, &result); err != nil {
 		return nil, err
 	}
 
-	if plan.ID == "" || plan.Missing == nil {
-		return nil, errors.New("invalid snapshot response")
+	if result.Deployment != nil {
+		if result.Snapshot != nil || result.Deployment.ID != id || result.BuildID <= 0 {
+			return nil, errors.New("invalid deployment response")
+		}
+	} else if result.Snapshot == nil || result.Snapshot.ID == "" || len(result.Missing) == 0 {
+		return nil, errors.New("invalid missing files response")
 	}
 
-	return &plan, nil
+	return &result, nil
 }
 
 func (c *httpClient) sendArchive(ctx context.Context, app *url.URL, zip []byte, confirm map[string]string) error {
@@ -118,12 +128,12 @@ func (c *httpClient) Deploy(ctx context.Context, id string, zip []byte, snapshot
 		confirm["snapshotId"] = snapshotID
 	}
 
-	if len(zip) > 0 {
-		if err := control.sendArchive(ctx, app, zip, confirm); err != nil {
-			return nil, err
-		}
-	} else if snapshotID == "" {
+	if len(zip) == 0 {
 		return nil, errors.New("missing deployment source")
+	}
+
+	if err := control.sendArchive(ctx, app, zip, confirm); err != nil {
+		return nil, err
 	}
 
 	var ref Deployment
