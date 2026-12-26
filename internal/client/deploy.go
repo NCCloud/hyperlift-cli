@@ -14,6 +14,20 @@ import (
 	"time"
 )
 
+// SourceFile describes one path without sending its contents to the API.
+type SourceFile struct {
+	Path       string `json:"path"`
+	Size       int64  `json:"size"`
+	SHA256     string `json:"sha256"`
+	Executable bool   `json:"executable"`
+}
+
+// Snapshot lists the unique content hashes still missing for this app.
+type Snapshot struct {
+	ID      string   `json:"snapshotId"`
+	Missing []string `json:"missing"`
+}
+
 // Deployment identifies the build reserved for a single upload.
 type Deployment struct {
 	ID      string `json:"id"`
@@ -35,36 +49,82 @@ func safeEndpoint(u *url.URL, local bool) bool {
 	return u.Scheme == "https" || (local && u.Scheme == "http" && net.ParseIP(u.Hostname()).IsLoopback())
 }
 
-func (c *httpClient) Deploy(ctx context.Context, id string, zip []byte) (*Deployment, error) {
+func (c *httpClient) deployControl(id string) (*httpClient, *url.URL, error) {
 	app, err := url.Parse(c.url(appsPath, url.PathEscape(id)))
 	if err != nil || !safeEndpoint(app, true) {
-		return nil, errors.New("deployment requires HTTPS or a loopback address")
+		return nil, nil, errors.New("deployment requires HTTPS or a loopback address")
 	}
 
 	// Keep retries and credentials on the existing API transport, never on S3.
 	api := *c.http
 	api.CheckRedirect = noRedirect
 	control := &httpClient{baseURL: c.baseURL, http: &api}
+
+	return control, app, nil
+}
+
+func (c *httpClient) PlanSnapshot(ctx context.Context, id string, files []SourceFile) (*Snapshot, error) {
+	control, app, err := c.deployControl(id)
+	if err != nil {
+		return nil, err
+	}
+
+	var plan Snapshot
+	if err := control.do(ctx, http.MethodPost, app.String()+"/snapshots", map[string]any{"files": files}, &plan); err != nil {
+		return nil, err
+	}
+
+	if plan.ID == "" || plan.Missing == nil {
+		return nil, errors.New("invalid snapshot response")
+	}
+
+	return &plan, nil
+}
+
+func (c *httpClient) sendArchive(ctx context.Context, app *url.URL, zip []byte, confirm map[string]string) error {
 	sum := sha256.Sum256(zip)
 	body := map[string]any{"size": len(zip), "sha256": hex.EncodeToString(sum[:])}
 
 	var grant uploadGrant
-	if err := control.do(ctx, http.MethodPost, app.String()+"/uploads", body, &grant); err != nil {
-		return nil, err
+	if err := c.do(ctx, http.MethodPost, app.String()+"/uploads", body, &grant); err != nil {
+		return err
 	}
 
 	endpoint, err := url.Parse(grant.UploadURL)
 	if err != nil || grant.UploadID == "" || !safeEndpoint(endpoint, net.ParseIP(app.Hostname()).IsLoopback()) ||
 		endpoint.Query().Get("X-Amz-Signature") == "" {
-		return nil, errors.New("invalid source upload authorization")
+		return errors.New("invalid source upload authorization")
 	}
 
 	version, err := uploadArchive(ctx, grant.UploadURL, zip, base64.StdEncoding.EncodeToString(sum[:]))
 	if err != nil {
+		return err
+	}
+
+	confirm["uploadId"] = grant.UploadID
+	confirm["versionId"] = version
+
+	return nil
+}
+
+func (c *httpClient) Deploy(ctx context.Context, id string, zip []byte, snapshotID string) (*Deployment, error) {
+	control, app, err := c.deployControl(id)
+	if err != nil {
 		return nil, err
 	}
 
-	confirm := map[string]string{"uploadId": grant.UploadID, "versionId": version}
+	confirm := map[string]string{}
+	if snapshotID != "" {
+		confirm["snapshotId"] = snapshotID
+	}
+
+	if len(zip) > 0 {
+		if err := control.sendArchive(ctx, app, zip, confirm); err != nil {
+			return nil, err
+		}
+	} else if snapshotID == "" {
+		return nil, errors.New("missing deployment source")
+	}
 
 	var ref Deployment
 	if err := control.do(ctx, http.MethodPost, app.String()+"/deploy", confirm, &ref); err != nil {

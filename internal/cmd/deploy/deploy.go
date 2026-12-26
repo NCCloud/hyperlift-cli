@@ -18,21 +18,47 @@ import (
 )
 
 type deployAPI interface {
-	Deploy(context.Context, string, []byte) (*client.Deployment, error)
+	PlanSnapshot(context.Context, string, []client.SourceFile) (*client.Snapshot, error)
+	Deploy(context.Context, string, []byte, string) (*client.Deployment, error)
 }
 
-func upload(ctx context.Context, api deployAPI, streams *iostreams.IOStreams, id string, data []byte) (*client.Deployment, error) {
-	streams.StartSpinner("Uploading project")
+func upload(ctx context.Context, api deployAPI, streams *iostreams.IOStreams, id string, src *project, full bool) (*client.Deployment, int, error) {
+	streams.StartSpinner("Preparing deployment")
 	defer streams.StopSpinner()
 
-	return api.Deploy(ctx, id, data)
+	var plan *client.Snapshot
+
+	snapshotID := ""
+	count := len(src.files)
+
+	if !full {
+		var err error
+
+		plan, err = api.PlanSnapshot(ctx, id, src.files)
+		if err != nil {
+			return nil, 0, err
+		}
+
+		snapshotID = plan.ID
+		count = len(plan.Missing)
+	}
+
+	data, err := src.archive(plan)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	ref, err := api.Deploy(ctx, id, data, snapshotID)
+
+	return ref, count, err
 }
 
 // NewCmdDeploy creates the top-level deploy command.
 func NewCmdDeploy(f *cmdutil.Factory) *cobra.Command {
 	var (
-		id  string
-		dry bool
+		id   string
+		dry  bool
+		full bool
 	)
 
 	cmd := &cobra.Command{
@@ -46,12 +72,13 @@ func NewCmdDeploy(f *cmdutil.Factory) *cobra.Command {
 				dir = args[0]
 			}
 
-			data, files, err := archive(dir)
+			src, err := scan(dir)
 			if err != nil {
 				return err
 			}
 
 			if dry {
+				files := src.paths()
 				if f.Output() == output.FormatJSON {
 					return output.Render(f.IOStreams, files, output.FormatJSON)
 				}
@@ -82,7 +109,7 @@ func NewCmdDeploy(f *cmdutil.Factory) *cobra.Command {
 				return err
 			}
 
-			ref, err := upload(cmd.Context(), c, f.IOStreams, id, data)
+			ref, uploaded, err := upload(cmd.Context(), c, f.IOStreams, id, src, full)
 			if err != nil {
 				return err
 			}
@@ -93,13 +120,14 @@ func NewCmdDeploy(f *cmdutil.Factory) *cobra.Command {
 			case output.FormatQuiet:
 				_, err = fmt.Fprintln(f.IOStreams.Out, ref.ID)
 			default:
-				_, err = fmt.Fprintf(f.IOStreams.Out, "Uploaded %d files. Build %d queued for %s.\nCheck progress with hyperlift apps get %s\n", len(files), ref.BuildID, ref.ID, ref.ID)
+				_, err = fmt.Fprintf(f.IOStreams.Out, "Uploaded %d of %d files. Build %d queued for %s.\nCheck progress with hyperlift apps get %s\n", uploaded, len(src.files), ref.BuildID, ref.ID, ref.ID)
 			}
 
 			return err
 		},
 	}
 	cmd.Flags().StringVar(&id, "app", "", "Target application ID (defaults to HYPERLIFT_APP_ID)")
+	cmd.Flags().BoolVar(&full, "full", false, "Send the complete ZIP without reusing stored files")
 	cmd.Flags().BoolVar(&dry, "dry-run", false, "List included files without uploading")
 
 	return cmd

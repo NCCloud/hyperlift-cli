@@ -3,10 +3,13 @@ package deploy
 import (
 	"archive/zip"
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/nccloud/hyperlift-cli/internal/client"
 )
 
 func TestArchiveExcludesPrivateAndIgnoredFiles(t *testing.T) {
@@ -31,7 +34,14 @@ func TestArchiveExcludesPrivateAndIgnoredFiles(t *testing.T) {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 
-	raw, files, err := archive(dir)
+	src, err := scan(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	files := src.paths()
+
+	raw, err := src.archive(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +65,7 @@ func TestArchiveExcludesPrivateAndIgnoredFiles(t *testing.T) {
 
 func TestArchiveRejectsEmptyOrOversized(t *testing.T) {
 	dir := t.TempDir()
-	if _, _, err := archive(dir); err == nil {
+	if _, err := scan(dir); err == nil {
 		t.Fatal("empty archive accepted")
 	}
 
@@ -68,7 +78,62 @@ func TestArchiveRejectsEmptyOrOversized(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, _, err := archive(dir); err == nil {
+	if _, err := scan(dir); err == nil {
 		t.Fatal("oversized file accepted")
+	}
+}
+
+func TestSnapshotUploadsOnlyRequestedContent(t *testing.T) {
+	dir := t.TempDir()
+	for name, body := range map[string]string{"Dockerfile": "FROM scratch", "a": "original", "b": "original"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	src, err := scan(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	digest := src.files[1].SHA256
+	if digest != src.files[2].SHA256 || len(src.content) != 2 {
+		t.Fatal("duplicate content")
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "a"), []byte("edited"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	raw, err := src.archive(&client.Snapshot{Missing: []string{digest}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	reader, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil || len(reader.File) != 1 || reader.File[0].Name != digest {
+		t.Fatal("expected only the requested digest")
+	}
+
+	f, err := reader.File[0].Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() { _ = f.Close() }()
+
+	data, err := io.ReadAll(f)
+	if err != nil || string(data) != "original" {
+		t.Fatal("uploaded data changed after scan")
+	}
+
+	if data, err := src.archive(&client.Snapshot{}); err != nil || len(data) != 0 {
+		t.Fatal("unchanged folder produced a ZIP")
+	}
+
+	for _, invalid := range [][]string{{"unlisted"}, {digest, digest}} {
+		if _, err := src.archive(&client.Snapshot{Missing: invalid}); err == nil {
+			t.Error("accepted invalid digest request")
+		}
 	}
 }

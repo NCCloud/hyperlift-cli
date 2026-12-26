@@ -28,19 +28,28 @@ func TestDeployCommand(t *testing.T) {
 	}{
 		{"offline", []string{"--dry-run"}, "", "main.go\n"},
 		{"environment", nil, "default-app", "default-app\n"},
-		{"explicit", []string{"--app", "another-app"}, "another-app", "another-app\n"},
+		{"explicit", []string{"--full", "--app", "another-app"}, "another-app", "another-app\n"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			calls := 0
-			fake := &clienttest.Fake{DeployFunc: func(ctx context.Context, id string, data []byte) (*client.Deployment, error) {
-				calls++
+			fake := &clienttest.Fake{
+				PlanSnapshotFunc: func(_ context.Context, id string, files []client.SourceFile) (*client.Snapshot, error) {
+					if test.name != "environment" || files[0].Path != "main.go" || id != test.wantID {
+						t.Fatal("wrong manifest")
+					}
 
-				if id != test.wantID || len(data) == 0 {
-					t.Fatalf("unexpected upload to %v", id)
-				}
+					return &client.Snapshot{ID: "snapshot", Missing: []string{files[0].SHA256}}, nil
+				},
+				DeployFunc: func(_ context.Context, id string, data []byte, snapshotID string) (*client.Deployment, error) {
+					calls++
 
-				return &client.Deployment{ID: id, BuildID: 4}, nil
-			}}
+					if id != test.wantID || len(data) == 0 || (snapshotID == "snapshot") != (test.name == "environment") {
+						t.Fatalf("unexpected upload to %v", id)
+					}
+
+					return &client.Deployment{ID: id, BuildID: 4}, nil
+				},
+			}
 
 			f, out, _ := cmdutiltest.NewFactory(fake, output.FormatQuiet)
 			if test.wantID == "" {

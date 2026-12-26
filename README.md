@@ -220,9 +220,11 @@ hyperlift apps get <app-id>
 
 The folder defaults to the current directory. Set `HYPERLIFT_APP_ID` to omit `--app`. In an interactive terminal the CLI can prompt for a missing ID. The command returns once the build is queued. Use `--json` for the application ID and build ID, or `--quiet` for the application ID.
 
-The CLI requests a five-minute upload URL and sends the ZIP directly to storage. Only Hyperlift receives your API credentials. Once storage returns a version ID, the CLI confirms that version with Hyperlift to queue the build. If the upload expires, run the command again.
+The CLI sends paths, sizes, executable flags and SHA-256 hashes to Hyperlift. It uploads only missing file contents in a single ZIP using a five-minute signed URL. Renames, deletions and unchanged deployments can skip the upload entirely. The CLI confirms the snapshot ID and any new storage version to queue one build. Only Hyperlift receives your API credentials.
 
-Review the dry run for sensitive files before uploading. The CLI skips symbolic links, common credentials, environment files, dependency directories and paths excluded by `.gitignore` or `.hyperliftignore`. An exclusion in either file wins. Add project-specific secrets to `.hyperliftignore`. The limits are 10,000 files, 128 MiB of source and 32 MiB compressed. The build service can detect supported stacks when there is no Dockerfile.
+Use `--full` for the original complete ZIP flow, including on endpoints without snapshot support or when the manifest is too large. A cold or expired cache requires a fresh upload.
+
+Review the dry run for sensitive files before uploading. The CLI skips symbolic links, common credentials, environment files, dependency directories and paths excluded by `.gitignore` or `.hyperliftignore`. An exclusion in either file wins. Add project-specific secrets to `.hyperliftignore`. The limits are 10,000 files, 128 MiB of source and 32 MiB compressed. Staging requires a Dockerfile at the project root.
 
 ### `apps`: application lifecycle
 

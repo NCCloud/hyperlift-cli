@@ -3,6 +3,8 @@ package deploy
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -10,8 +12,11 @@ import (
 	"os"
 	"path"
 	"strings"
+	"unicode/utf8"
 
 	ignore "github.com/sabhiram/go-gitignore"
+
+	"github.com/nccloud/hyperlift-cli/internal/client"
 )
 
 const (
@@ -70,19 +75,22 @@ func rules(root *os.Root, dir string) ([]rule, error) {
 	return result, nil
 }
 
-func archive(dir string) ([]byte, []string, error) {
+// Keep a bounded, immutable copy of the exact bytes that were hashed.
+type project struct {
+	files   []client.SourceFile
+	content map[string][]byte
+}
+
+func scan(dir string) (*project, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	defer func() { _ = root.Close() }()
 
-	var buf bytes.Buffer
-
-	writer := zip.NewWriter(&buf)
+	src := &project{content: make(map[string][]byte)}
 
 	var (
-		names    []string
 		excludes []rule
 		total    int64
 	)
@@ -128,7 +136,7 @@ func archive(dir string) ([]byte, []string, error) {
 			return nil
 		}
 
-		if len(names) >= maxFiles || len(name) > 1024 || strings.Contains(name, "\\") {
+		if !utf8.ValidString(name) || len(src.files) >= maxFiles || len(name) > 1024 || strings.Contains(name, "\\") {
 			return fmt.Errorf("unsupported file count or name at %q", name)
 		}
 
@@ -148,48 +156,97 @@ func archive(dir string) ([]byte, []string, error) {
 			return errors.New("source must contain regular files totaling at most 128 MiB")
 		}
 
-		hdr := &zip.FileHeader{Name: name, Method: zip.Deflate}
-		hdr.SetMode(info.Mode().Perm())
-
-		entry, err := writer.CreateHeader(hdr)
+		data, err := io.ReadAll(io.LimitReader(file, info.Size()+1))
 		if err != nil {
 			return err
 		}
 
-		n, err := io.Copy(entry, io.LimitReader(file, info.Size()+1))
-		if err != nil {
-			return err
-		}
-
-		if n != info.Size() {
+		if int64(len(data)) != info.Size() {
 			return fmt.Errorf("source changed while reading %q", name)
 		}
 
-		total += n
-
-		names = append(names, name)
-
-		if buf.Len() > maxArchive {
-			return errors.New("archive exceeds 32 MiB")
-		}
+		total += info.Size()
+		sum := sha256.Sum256(data)
+		digest := hex.EncodeToString(sum[:])
+		src.files = append(src.files, client.SourceFile{Path: name, Size: info.Size(), SHA256: digest, Executable: info.Mode()&0o111 != 0})
+		src.content[digest] = data
 
 		return nil
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
-	if err = writer.Close(); err != nil {
-		return nil, nil, err
+	if len(src.files) == 0 {
+		return nil, errors.New("no files to deploy")
 	}
 
-	if len(names) == 0 {
-		return nil, nil, errors.New("no files to deploy")
+	return src, nil
+}
+
+func (src *project) paths() []string {
+	names := make([]string, 0, len(src.files))
+	for _, f := range src.files {
+		names = append(names, f.Path)
+	}
+
+	return names
+}
+
+func (src *project) archive(plan *client.Snapshot) ([]byte, error) {
+	entries := src.files
+
+	if plan != nil {
+		if len(plan.Missing) == 0 {
+			return nil, nil
+		}
+
+		entries = make([]client.SourceFile, 0, len(plan.Missing))
+
+		seen := make(map[string]bool)
+		for _, digest := range plan.Missing {
+			if _, exists := src.content[digest]; !exists || seen[digest] {
+				return nil, errors.New("invalid file request in snapshot")
+			}
+
+			seen[digest] = true
+			entries = append(entries, client.SourceFile{Path: digest, SHA256: digest})
+		}
+	}
+
+	var buf bytes.Buffer
+
+	writer := zip.NewWriter(&buf)
+
+	for _, f := range entries {
+		hdr := &zip.FileHeader{Name: f.Path, Method: zip.Deflate}
+		hdr.SetMode(0o644)
+
+		if f.Executable {
+			hdr.SetMode(0o755)
+		}
+
+		entry, err := writer.CreateHeader(hdr)
+		if err != nil {
+			return nil, err
+		}
+
+		if _, err = entry.Write(src.content[f.SHA256]); err != nil {
+			return nil, err
+		}
+
+		if buf.Len() > maxArchive {
+			return nil, errors.New("archive exceeds 32 MiB")
+		}
+	}
+
+	if err := writer.Close(); err != nil {
+		return nil, err
 	}
 
 	if buf.Len() > maxArchive {
-		return nil, nil, errors.New("archive exceeds 32 MiB")
+		return nil, errors.New("archive exceeds 32 MiB")
 	}
 
-	return buf.Bytes(), names, nil
+	return buf.Bytes(), nil
 }

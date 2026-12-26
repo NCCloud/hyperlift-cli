@@ -72,7 +72,7 @@ func TestDeployUpload(t *testing.T) {
 
 	c := client.New(client.Options{BaseURL: server.URL, APIKey: "sample", APISecret: "test-secret", Debug: true, DebugOut: &debug})
 
-	got, err := c.Deploy(t.Context(), "demo", archive)
+	got, err := c.Deploy(t.Context(), "demo", archive, "")
 	if err != nil || got.BuildID != 7 || strings.Contains(debug.String(), signed) {
 		t.Fatalf("got %v, %v", got, err)
 	}
@@ -125,9 +125,57 @@ func TestDeployStopsOnInvalidUpload(t *testing.T) {
 			defer server.Close()
 
 			c := client.New(client.Options{BaseURL: server.URL})
-			if _, err := c.Deploy(t.Context(), "demo", []byte("zip")); err == nil || strings.Contains(err.Error(), "private") {
+			if _, err := c.Deploy(t.Context(), "demo", []byte("zip"), ""); err == nil || strings.Contains(err.Error(), "private") {
 				t.Fatal("unsafe response or error disclosed signed URL")
 			}
 		})
+	}
+}
+
+func TestUnchangedSnapshotSkipsStorage(t *testing.T) {
+	digest := strings.Repeat("a", 64)
+	requests := make(chan string, 8)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests <- r.URL.Path
+
+		if r.Method != http.MethodPost || r.Header.Get(client.HeaderAPIKey) != "sample" {
+			t.Error("invalid control request")
+		}
+
+		switch r.URL.Path {
+		case "/hyperlift/applications/demo/snapshots":
+			var body struct {
+				Files []client.SourceFile `json:"files"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.Files) != 1 || body.Files[0].SHA256 != digest || body.Files[0].Path != "Dockerfile" {
+				t.Error("incorrect manifest")
+			}
+
+			_, _ = fmt.Fprint(w, `{"snapshotId":"plan","missing":[]}`)
+		case "/hyperlift/applications/demo/deploy":
+			var body map[string]string
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body) != 1 || body["snapshotId"] != "plan" {
+				t.Error("expected snapshot ID alone")
+			}
+
+			_, _ = fmt.Fprint(w, `{"id":"demo","buildId":8}`)
+		default:
+			t.Error("unexpected upload")
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	defer server.Close()
+
+	c := client.New(client.Options{BaseURL: server.URL, APIKey: "sample", APISecret: "test-secret"})
+
+	plan, err := c.PlanSnapshot(t.Context(), "demo", []client.SourceFile{{Path: "Dockerfile", Size: 2, SHA256: digest}})
+	if err != nil || len(plan.Missing) != 0 {
+		t.Fatal("unexpected snapshot result", err)
+	}
+
+	ref, err := c.Deploy(t.Context(), "demo", nil, plan.ID)
+	if err != nil || ref.BuildID != 8 || len(requests) != 2 {
+		t.Fatal("unexpected deployment", ref, err)
 	}
 }

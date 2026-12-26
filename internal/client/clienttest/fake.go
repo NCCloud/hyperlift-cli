@@ -11,19 +11,20 @@ import (
 // Fake is a configurable test double that implements client.Client. Set the
 // function fields you need. An unset function returns a zero value or nil.
 type Fake struct {
-	DeployFunc      func(context.Context, string, []byte) (*client.Deployment, error)
-	ProbeFunc       func(ctx context.Context) error
-	AppsListFunc    func(ctx context.Context, take, skip int) ([]client.Application, int, error)
-	AppsGetFunc     func(ctx context.Context, id string) (*client.Application, error)
-	AppsBuildFunc   func(ctx context.Context, id string) (*client.OpRef, error)
-	AppsStartFunc   func(ctx context.Context, id string) (*client.OpRef, error)
-	AppsStopFunc    func(ctx context.Context, id string) (*client.OpRef, error)
-	AppsRestartFunc func(ctx context.Context, id string) (*client.OpRef, error)
-	EnvGetFunc      func(ctx context.Context, id string) (map[string]string, error)
-	EnvUpdateFunc   func(ctx context.Context, id string, env map[string]string) error
-	MetricsFunc     func(ctx context.Context, id string, q client.MetricsQuery) (*client.Metrics, error)
-	LogsFunc        func(ctx context.Context, req client.LogsRequest) (*client.LogsPage, error)
-	BuildLogsFunc   func(ctx context.Context, req client.LogsRequest) (*client.LogsPage, error)
+	PlanSnapshotFunc func(context.Context, string, []client.SourceFile) (*client.Snapshot, error)
+	DeployFunc       func(context.Context, string, []byte, string) (*client.Deployment, error)
+	ProbeFunc        func(ctx context.Context) error
+	AppsListFunc     func(ctx context.Context, take, skip int) ([]client.Application, int, error)
+	AppsGetFunc      func(ctx context.Context, id string) (*client.Application, error)
+	AppsBuildFunc    func(ctx context.Context, id string) (*client.OpRef, error)
+	AppsStartFunc    func(ctx context.Context, id string) (*client.OpRef, error)
+	AppsStopFunc     func(ctx context.Context, id string) (*client.OpRef, error)
+	AppsRestartFunc  func(ctx context.Context, id string) (*client.OpRef, error)
+	EnvGetFunc       func(ctx context.Context, id string) (map[string]string, error)
+	EnvUpdateFunc    func(ctx context.Context, id string, env map[string]string) error
+	MetricsFunc      func(ctx context.Context, id string, q client.MetricsQuery) (*client.Metrics, error)
+	LogsFunc         func(ctx context.Context, req client.LogsRequest) (*client.LogsPage, error)
+	BuildLogsFunc    func(ctx context.Context, req client.LogsRequest) (*client.LogsPage, error)
 }
 
 var _ client.Client = (*Fake)(nil)
@@ -124,9 +125,13 @@ func (m *Fake) BuildLogs(ctx context.Context, req client.LogsRequest) (*client.L
 	return &client.LogsPage{Finished: true}, nil
 }
 
-func (m *Fake) Deploy(ctx context.Context, id string, data []byte) (*client.Deployment, error) {
+func (m *Fake) PlanSnapshot(ctx context.Context, id string, files []client.SourceFile) (*client.Snapshot, error) {
+	return m.PlanSnapshotFunc(ctx, id, files)
+}
+
+func (m *Fake) Deploy(ctx context.Context, id string, data []byte, snapshotID string) (*client.Deployment, error) {
 	if m.DeployFunc != nil {
-		return m.DeployFunc(ctx, id, data)
+		return m.DeployFunc(ctx, id, data, snapshotID)
 	}
 
 	return nil, nil
