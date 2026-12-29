@@ -230,7 +230,7 @@ Review the dry run for sensitive files before uploading. The CLI reads `.gitigno
 
 The CLI always skips symbolic links, common credentials, environment files and dependency directories. It does not inspect file contents for secrets. Add project-specific exclusions to `.hyperliftignore`.
 
-The limits are 10,000 files, 128 MiB of source and 32 MiB compressed. Staging requires a Dockerfile at the project root.
+The limits are 10,000 files, 128 MiB of source and 32 MiB compressed. Include a `Dockerfile` at the project root.
 
 ### `apps`: application lifecycle
 
