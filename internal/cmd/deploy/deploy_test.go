@@ -1,6 +1,8 @@
 package deploy
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -16,6 +18,12 @@ func TestDeployCommand(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main"), 0o600); err != nil {
 		t.Fatal(err)
+	}
+
+	for name, body := range map[string]string{".gitignore": ".gitignore\nlocal-?.json\n", "local-1.json": "secret"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	t.Setenv("HYPERLIFT_APP_ID", "default-app")
@@ -35,11 +43,15 @@ func TestDeployCommand(t *testing.T) {
 			calls := 0
 			fake := &clienttest.Fake{
 				StartDeployFunc: func(_ context.Context, id string, files []client.SourceFile) (*client.DeployResult, error) {
+					if len(files) != 1 || files[0].Path != "main.go" {
+						t.Fatal("unexpected manifest")
+					}
+
 					if test.name == "unchanged" {
 						return &client.DeployResult{Deployment: &client.Deployment{ID: id, BuildID: 8}}, nil
 					}
 
-					if test.name != "environment" || files[0].Path != "main.go" || id != test.wantID {
+					if test.name != "environment" || id != test.wantID {
 						t.Fatal("wrong manifest")
 					}
 
@@ -47,6 +59,11 @@ func TestDeployCommand(t *testing.T) {
 				},
 				DeployFunc: func(_ context.Context, id string, data []byte, snapshotID string) (*client.Deployment, error) {
 					calls++
+
+					z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+					if err != nil || len(z.File) != 1 || (snapshotID == "" && z.File[0].Name != "main.go") {
+						t.Fatal("unexpected archive")
+					}
 
 					if id != test.wantID || len(data) == 0 || (snapshotID == "snapshot") != (test.name == "environment") {
 						t.Fatalf("unexpected upload to %v", id)

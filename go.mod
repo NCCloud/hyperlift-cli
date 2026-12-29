@@ -3,8 +3,8 @@ module github.com/nccloud/hyperlift-cli
 go 1.26.0
 
 require (
+	github.com/bmatcuk/doublestar/v4 v4.8.0
 	github.com/getkin/kin-openapi v0.146.0
-	github.com/sabhiram/go-gitignore v0.0.0-20210923224102-525f6e181f06
 	github.com/spf13/cobra v1.10.2
 	github.com/zalando/go-keyring v0.2.8
 	go.yaml.in/yaml/v3 v3.0.5

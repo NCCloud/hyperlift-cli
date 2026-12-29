@@ -131,3 +131,44 @@ func TestSnapshotUploadsOnlyRequestedContent(t *testing.T) {
 		}
 	}
 }
+
+func TestNestedIgnoreRules(t *testing.T) {
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		".gitignore":            "*.private\r\n/root-only\ncache/\nlocal-?.json\n**/tokens/[ab].txt\n\\!secret\n!.env\n",
+		".hyperliftignore":      "!local-?.json\nrestricted/*\n",
+		"src/.gitignore":        "!public.private\n/private.txt\n",
+		"restricted/.gitignore": "!hidden\n",
+		"root-only":             "secret", "src/root-only": "ok", "src/private.txt": "secret",
+		"src/deep/private.txt": "ok", "src/public.private": "ok", "src/other.private": "secret",
+		"local-x.json": "secret", "tokens/a.txt": "secret", "src/tokens/b.txt": "secret",
+		"src/tokens/c.txt": "ok", "!secret": "secret", ".env": "secret", "restricted/hidden": "secret",
+		"src/cache": "ok", "cache/.gitignore": "!hidden\n", "cache/hidden": "secret",
+	} {
+		file := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	src, err := scan(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := []string{".gitignore", ".hyperliftignore", "src/.gitignore", "src/cache", "src/deep/private.txt", "src/public.private", "src/root-only", "src/tokens/c.txt"}
+	if !slices.Equal(src.paths(), want) {
+		t.Fatalf("included: %v", src.paths())
+	}
+
+	// Neither upload mode may include ignored content, even by digest.
+	for _, data := range src.content {
+		if string(data) == "secret" {
+			t.Fatal("ignored bytes retained for upload")
+		}
+	}
+}

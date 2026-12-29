@@ -14,8 +14,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	ignore "github.com/sabhiram/go-gitignore"
-
 	"github.com/nccloud/hyperlift-cli/internal/client"
 )
 
@@ -35,46 +33,6 @@ func private(name string) bool {
 	return name == ".env" || strings.HasPrefix(name, ".env.") || strings.HasSuffix(name, ".pem") || strings.HasSuffix(name, ".key") || strings.HasSuffix(name, ".p12")
 }
 
-type rule struct {
-	prefix  string
-	matcher *ignore.GitIgnore
-}
-
-func rules(root *os.Root, dir string) ([]rule, error) {
-	var result []rule
-
-	for _, file := range []string{".gitignore", ".hyperliftignore"} {
-		name := path.Join(dir, file)
-
-		info, err := root.Lstat(name)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-
-		if err != nil {
-			return nil, err
-		}
-
-		if !info.Mode().IsRegular() || info.Size() > 1<<20 {
-			return nil, fmt.Errorf("unsafe ignore file: %s", name)
-		}
-
-		raw, err := root.ReadFile(name)
-		if err != nil {
-			return nil, err
-		}
-
-		prefix := ""
-		if dir != "." {
-			prefix = dir + "/"
-		}
-
-		result = append(result, rule{prefix, ignore.CompileIgnoreLines(strings.Split(string(raw), "\n")...)})
-	}
-
-	return result, nil
-}
-
 // Keep a bounded, immutable copy of the exact bytes that were hashed.
 type project struct {
 	files   []client.SourceFile
@@ -90,10 +48,9 @@ func scan(dir string) (*project, error) {
 
 	src := &project{content: make(map[string][]byte)}
 
-	var (
-		excludes []rule
-		total    int64
-	)
+	var total int64
+
+	byDir := make(map[string]rules)
 
 	err = fs.WalkDir(root.FS(), ".", func(name string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -104,16 +61,8 @@ func scan(dir string) (*project, error) {
 			return nil
 		}
 
-		skip := private(d.Name())
-
-		for _, r := range excludes {
-			if strings.HasPrefix(name, r.prefix) && r.matcher.MatchesPath(strings.TrimPrefix(name, r.prefix)) {
-				skip = true
-				break
-			}
-		}
-
-		if skip {
+		parent := byDir[path.Dir(name)]
+		if private(d.Name()) || parent.ignored(name, d.IsDir()) {
 			if d.IsDir() {
 				return fs.SkipDir
 			}
@@ -122,12 +71,12 @@ func scan(dir string) (*project, error) {
 		}
 
 		if d.IsDir() {
-			extra, err := rules(root, name)
+			extra, err := parent.load(root, name)
 			if err != nil {
 				return err
 			}
 
-			excludes = append(excludes, extra...)
+			byDir[name] = extra
 
 			return nil
 		}

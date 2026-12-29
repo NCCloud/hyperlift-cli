@@ -226,7 +226,11 @@ Deploying a local folder keeps the GitHub connection and automatic build setting
 
 Use `--full` to send a complete ZIP if the file list is too large or to bypass reuse.
 
-Review the dry run for sensitive files before uploading. The CLI skips symbolic links, common credentials, environment files, dependency directories and paths excluded by `.gitignore` or `.hyperliftignore`. An exclusion in either file wins. Add project-specific secrets to `.hyperliftignore`. The limits are 10,000 files, 128 MiB of source and 32 MiB compressed. Staging requires a Dockerfile at the project root.
+Review the dry run for sensitive files before uploading. The CLI reads `.gitignore` and `.hyperliftignore` in the selected folder and its subfolders, even without a Git repository. The same rules apply to `--dry-run`, incremental uploads and `--full`. A nested rule can override a parent rule in the same kind of file. An exclusion in either file wins.
+
+The CLI always skips symbolic links, common credentials, environment files and dependency directories. It does not inspect file contents for secrets. Add project-specific exclusions to `.hyperliftignore`.
+
+The limits are 10,000 files, 128 MiB of source and 32 MiB compressed. Staging requires a Dockerfile at the project root.
 
 ### `apps`: application lifecycle
 
