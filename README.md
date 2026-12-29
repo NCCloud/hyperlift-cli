@@ -129,11 +129,11 @@ the scopes your work needs:
 | Scope                | Grants                                                       |
 | -------------------- | ------------------------------------------------------------ |
 | `hyperlift:read`     | `apps list`, `apps get`, `logs`, `metrics`                    |
-| `hyperlift:execute`  | `apps build`, `apps start`, `apps stop`, `apps restart`       |
+| `hyperlift:execute`  | `deploy`, `apps build`, `apps start`, `apps stop`, `apps restart` |
 | `hyperlift:manage`   | `env get`, `env set`, `env unset`                             |
 
 A read-only key is enough to inspect applications and read their logs and
-metrics. Add `hyperlift:execute` to build or restart them, and
+metrics. Add `hyperlift:execute` to deploy, build or restart them, and
 `hyperlift:manage` for environment variables, which need it even to read.
 The secret appears once, at creation.
 
@@ -207,6 +207,30 @@ lists what each command emits under them.
 
 Every command has `--help` with its full flag list. This section covers the
 behavior you would not guess from a flag name.
+
+### `deploy` (preview)
+
+Upload a local folder and queue one build for an existing app. This requires an API endpoint with direct deployment enabled. The first command works offline.
+
+```sh
+hyperlift deploy . --dry-run
+hyperlift deploy . --app <app-id>
+hyperlift apps get <app-id>
+```
+
+The folder defaults to the current directory. Set `HYPERLIFT_APP_ID` to omit `--app`. In an interactive terminal the CLI can prompt for a missing ID. The command returns once the build is queued. Use `--json` for the application ID and build ID, or `--quiet` for the application ID.
+
+The CLI sends the file list and SHA-256 hashes to `POST /deploy`. If Hyperlift can reuse every file, that request queues a build immediately. Renames and deletions can skip the upload too. Otherwise the CLI sends only the missing content in one ZIP using a five-minute signed URL, then confirms the snapshot and storage version on the same endpoint. Only Hyperlift receives your API credentials.
+
+Deploying a local folder keeps the GitHub connection and automatic build settings. A push to the linked branch can deploy its contents, and the next CLI deployment uses the local folder again. If builds overlap, the last successful rollout sets the live version.
+
+Use `--full` to send a complete ZIP if the file list is too large or to bypass reuse.
+
+Review the dry run for sensitive files before uploading. The CLI reads `.gitignore` and `.hyperliftignore` in the selected folder and its subfolders, even without a Git repository. The same rules apply to `--dry-run`, incremental uploads and `--full`. A nested rule can override a parent rule in the same kind of file. An exclusion in either file wins.
+
+The CLI always skips symbolic links, common credentials, environment files and dependency directories. It does not inspect file contents for secrets. Add project-specific exclusions to `.hyperliftignore`.
+
+The limits are 10,000 files, 128 MiB of source and 32 MiB compressed. Include a `Dockerfile` at the project root.
 
 ### `apps`: application lifecycle
 

@@ -5,6 +5,9 @@ import "context"
 // Client is the factory wiring surface. Feature packages do not depend on it:
 // each one declares a narrow interface of the methods it calls.
 type Client interface {
+	StartDeploy(ctx context.Context, id string, files []SourceFile) (*DeployResult, error)
+	Deploy(ctx context.Context, id string, archive []byte, snapshotID string) (*Deployment, error)
+
 	// Probe verifies the credentials and connectivity. login and whoami use it.
 	Probe(ctx context.Context) error
 

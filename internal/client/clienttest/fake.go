@@ -11,6 +11,8 @@ import (
 // Fake is a configurable test double that implements client.Client. Set the
 // function fields you need. An unset function returns a zero value or nil.
 type Fake struct {
+	StartDeployFunc func(context.Context, string, []client.SourceFile) (*client.DeployResult, error)
+	DeployFunc      func(context.Context, string, []byte, string) (*client.Deployment, error)
 	ProbeFunc       func(ctx context.Context) error
 	AppsListFunc    func(ctx context.Context, take, skip int) ([]client.Application, int, error)
 	AppsGetFunc     func(ctx context.Context, id string) (*client.Application, error)
@@ -121,4 +123,16 @@ func (m *Fake) BuildLogs(ctx context.Context, req client.LogsRequest) (*client.L
 	}
 
 	return &client.LogsPage{Finished: true}, nil
+}
+
+func (m *Fake) StartDeploy(ctx context.Context, id string, files []client.SourceFile) (*client.DeployResult, error) {
+	return m.StartDeployFunc(ctx, id, files)
+}
+
+func (m *Fake) Deploy(ctx context.Context, id string, data []byte, snapshotID string) (*client.Deployment, error) {
+	if m.DeployFunc != nil {
+		return m.DeployFunc(ctx, id, data, snapshotID)
+	}
+
+	return nil, nil
 }
